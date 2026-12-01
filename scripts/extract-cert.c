@@ -21,7 +21,7 @@
 #include <openssl/bio.h>
 #include <openssl/pem.h>
 #include <openssl/err.h>
-#include <openssl/engine.h>
+#include <openssl/opensslv.h>
 
 /*
  * OpenSSL 3.0 deprecates the OpenSSL's ENGINE API.
@@ -29,6 +29,15 @@
  * Remove this if/when that API is no longer used
  */
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
+/*
+ * OpenSSL 3.0 removed the ENGINE API.  The 4.14 kernel has no
+ * PROVIDER-based replacement, so only include and use the ENGINE
+ * code when building against OpenSSL < 3.0.
+ */
+#if OPENSSL_VERSION_MAJOR < 3
+#include <openssl/engine.h>
+#endif
 
 #define PKEY_ID_PKCS7 2
 
@@ -104,7 +113,7 @@ int main(int argc, char **argv)
 
 	kbuild_verbose = atoi(getenv("KBUILD_VERBOSE")?:"0");
 
-        key_pass = getenv("KBUILD_SIGN_PIN");
+	key_pass = getenv("KBUILD_SIGN_PIN");
 
 	if (argc != 3)
 		format();
@@ -119,6 +128,16 @@ int main(int argc, char **argv)
 		fclose(f);
 		exit(0);
 	} else if (!strncmp(cert_src, "pkcs11:", 7)) {
+#if OPENSSL_VERSION_MAJOR >= 3
+		/*
+		 * OpenSSL 3.0 removed the ENGINE API.  The 4.14 kernel
+		 * has no PROVIDER-based replacement, so this code path
+		 * is unavailable.  Fail loudly rather than silently
+		 * producing a broken certificate.
+		 */
+		errx(1, "PKCS#11 via ENGINE is not supported with OpenSSL >= 3.0 (%s)",
+		     cert_src);
+#else
 		ENGINE *e;
 		struct {
 			const char *cert_id;
@@ -141,6 +160,7 @@ int main(int argc, char **argv)
 		ENGINE_ctrl_cmd(e, "LOAD_CERT_CTRL", 0, &parms, NULL, 1);
 		ERR(!parms.cert, "Get X.509 from PKCS#11");
 		write_cert(parms.cert);
+#endif
 	} else {
 		BIO *b;
 		X509 *x509;
